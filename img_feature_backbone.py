@@ -1,6 +1,7 @@
 import torch
 import torch.nn as nn
 import torchvision.models as models
+from torchvision.models import ResNet18_Weights
 
 
 class ResNet18Backbone(nn.Module):
@@ -10,7 +11,9 @@ class ResNet18Backbone(nn.Module):
     """
     def __init__(self, pretrained=True, out_layer="layer4"):
         super().__init__()
-        resnet = models.resnet18(pretrained=pretrained)
+        # 使用新的 weights 参数替代 pretrained
+        weights = ResNet18_Weights.IMAGENET1K_V1 if pretrained else None
+        resnet = models.resnet18(weights=weights)
 
         # ResNet18 结构：
         # conv1 -> bn1 -> relu -> maxpool -> layer1 -> layer2 -> layer3 -> layer4 -> avgpool -> fc

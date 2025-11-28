@@ -7,7 +7,6 @@ import cv2
 from img_feature_backbone import ResNet18Backbone
 from project_lidar_to_image import load_kitti_velodyne_bin, project_lidar_to_image, read_calib_cam_to_cam, read_calib_velo_to_cam
 
-
 def preprocess_image_for_resnet(img_rgb):
     """
     img_rgb: (H, W, 3), uint8, [0,255]
@@ -81,16 +80,21 @@ def sample_img_features_for_points(feat_map, img_hw, feat_hw, uv):
     return sampled  # (N, C)
 
 
-def main():
+def fusion_network(bin_path: str, img_path: str, num_classes: int = 512):
     # 1. 读取图像 + LiDAR + 投影像素 (u,v)
 
     # 假设你已经有投影后的 u, v (N_valid,) 和对应的点云 xyz (N_valid,3)
     # 这里举例：从 npy 读，或者你直接把之前的投影代码封装成函数
     # xyz: (N,3)
     # u, v: (N,)
+    raw = np.fromfile(bin_path, dtype=np.float32)
+    points = raw.reshape(-1, 4)          # (N,4): x,y,z,intensity
+    xyz = points[:, :3]                  # (N,3)
+    intensity = points[:, 3]             # (N,)
 
-    img_path = f"/home/bug/learn_ws/LiDar/kitti/image_02/data/0000000021.png"
-    bin_path = f"/home/bug/learn_ws/LiDar/kitti/velodyne/data/0000000021.bin"
+    N = xyz.shape[0]
+    C = num_classes
+
     calib_cam2cam_path = f"/home/bug/learn_ws/LiDar/kitti/calib/calib_cam_to_cam.txt"
     calib_velo2cam_path = f"/home/bug/learn_ws/LiDar/kitti/calib/calib_velo_to_cam.txt"
 
@@ -153,10 +157,6 @@ def main():
 
     uv = np.stack([u, v], axis=-1)  # (N_valid, 2)
     xyz = pts_cam[:, :3]            # (N_valid, 3)
-    
-    print(f"xyz shape: {xyz.shape}")
-    print(f"intensity shape: {intensity.shape}")
-    print(f"uv shape: {uv.shape}")
 
     # 2. 提取图像特征图
     feat_map, img_hw, feat_hw = extract_image_feature_map(img_rgb, device="cuda")
@@ -172,12 +172,15 @@ def main():
 
     xyz_t = torch.from_numpy(xyz).float().to(point_feats.device)  # (N,3)
 
-    fused_feats = torch.cat([xyz_t, intensity_t, point_feats], dim=-1)  # (N, 3+1+C)
+    # fused_feats = torch.cat([xyz_t, intensity_t, point_feats], dim=-1)  # (N, 3+1+C)
+    
+    # 返回 main.py 需要的三个值:
+    # 1. points_xyz: (N, 3) numpy array - 点云坐标
+    # 2. class_logits: (N, C) numpy array - 语义特征 (当作 logits)
+    # 3. valid_mask: (N,) numpy array - 全部有效
+    
+    points_xyz_np = xyz_t.cpu().numpy()  # (N, 3)
+    class_logits_np = point_feats.cpu().numpy()  # (N, 512)
+    valid_mask_np = np.ones(len(points_xyz_np), dtype=bool)  # (N,) 全部有效
 
-    print("Fused feature shape:", fused_feats.shape)
-    print("Example fused feature for first point:", fused_feats[0])
-    # 现在 fused_feats 就可以喂给后续的 MLP / 点云网络（如 PointNet）做分类/分割/目标搜索等
-
-
-if __name__ == "__main__":
-    main()
+    return points_xyz_np, class_logits_np, valid_mask_np
